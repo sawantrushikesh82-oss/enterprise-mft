@@ -1,0 +1,27 @@
+Port 22
+Protocol 2
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+
+PasswordAuthentication no
+PubkeyAuthentication yes
+PermitRootLogin no
+PermitEmptyPasswords no
+ChallengeResponseAuthentication no
+UsePAM no
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+PermitTunnel no
+GatewayPorts no
+
+Subsystem sftp internal-sftp
+
+Match Group sftpusers
+    ChrootDirectory /sftp/users/%u
+    ForceCommand internal-sftp -u 477 -P setstat,fsetstat
+    AuthorizedKeysFile /home/%u/.ssh/authorized_keys
+    PasswordAuthentication no
+    PubkeyAuthentication yes
+    X11Forwarding no
+    AllowTcpForwarding no

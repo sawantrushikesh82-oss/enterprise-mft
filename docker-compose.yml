@@ -1,0 +1,123 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mft-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mft}
+      POSTGRES_USER: ${POSTGRES_USER:-mft}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mft_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - mft
+
+  external-sftp:
+    build:
+      context: ./services/sftp/external
+    container_name: mft-external-sftp
+    restart: unless-stopped
+    environment:
+      SFTP_USERS: ${EXTERNAL_SFTP_USERS:-partner:1001}
+      SFTP_AUTHORIZED_KEYS_DIR: /etc/sftp/authorized_keys
+    ports:
+      - "${EXTERNAL_SFTP_PORT:-2222}:22"
+    volumes:
+      - external_sftp_data:/sftp
+      - ./services/sftp/external/authorized_keys:/etc/sftp/authorized_keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep sshd >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mft
+
+  internal-sftp:
+    build:
+      context: ./services/sftp/internal
+    container_name: mft-internal-sftp
+    restart: unless-stopped
+    environment:
+      SFTP_USERS: ${INTERNAL_SFTP_USERS:-operator:2001}
+      SFTP_AUTHORIZED_KEYS_DIR: /etc/sftp/authorized_keys
+    ports:
+      - "${INTERNAL_SFTP_PORT:-2223}:22"
+    volumes:
+      - internal_sftp_data:/sftp
+      - ./services/sftp/internal/authorized_keys:/etc/sftp/authorized_keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep sshd >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mft
+
+  api:
+    build:
+      context: ./services/api
+    container_name: mft-api
+    restart: unless-stopped
+    environment:
+      APP_NAME: ${APP_NAME:-enterprise-mft-api}
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mft}:${POSTGRES_PASSWORD:-mft_password}@postgres:5432/${POSTGRES_DB:-mft}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - mft
+
+  sync-engine:
+    build:
+      context: ./services/sync-engine
+    container_name: mft-sync-engine
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgres://${POSTGRES_USER:-mft}:${POSTGRES_PASSWORD:-mft_password}@postgres:5432/${POSTGRES_DB:-mft}?sslmode=disable
+      EXTERNAL_SFTP_HOST: external-sftp
+      EXTERNAL_SFTP_PORT: 22
+      INTERNAL_SFTP_HOST: internal-sftp
+      INTERNAL_SFTP_PORT: 22
+      METRICS_ADDR: :9090
+    depends_on:
+      postgres:
+        condition: service_healthy
+      external-sftp:
+        condition: service_healthy
+      internal-sftp:
+        condition: service_healthy
+    ports:
+      - "${SYNC_ENGINE_METRICS_PORT:-9090}:9090"
+    networks:
+      - mft
+
+volumes:
+  postgres_data:
+  external_sftp_data:
+  internal_sftp_data:
+
+networks:
+  mft:
+    driver: bridge
